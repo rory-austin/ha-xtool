@@ -46,10 +46,10 @@ async def no_device_setup(hass: HomeAssistant) -> AsyncIterator[None]:
 
 def _pairing(results: list[ConnectionInfo | str]):
     """Stand in for the pairing; it answers at once, before any await."""
-    calls: list[str] = []
+    calls: list[tuple[str, str | None]] = []
 
     async def pair(*args, **kwargs):
-        calls.append(args[0])
+        calls.append((args[0], kwargs.get("expected_serial_number")))
         return results.pop(0)
 
     return patch("custom_components.xtool.config_flow.validate_with_model", pair), calls
@@ -70,7 +70,7 @@ async def test_a_pairing_that_fails_at_once_shows_the_error(hass: HomeAssistant,
     with pairing:
         result = await entry.start_reauth_flow(hass)
         result = await _run_pairing(hass, result["flow_id"])
-    assert calls == [HOST]
+    assert calls == [(HOST, SERIAL)]
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "pair_confirm"
     assert result["errors"] == {"base": "unknown_model"}
@@ -84,7 +84,7 @@ async def test_a_new_submit_pairs_again(hass: HomeAssistant, entry) -> None:
         assert result["errors"] == {"base": "pairing_timeout"}
         result = await _run_pairing(hass, result["flow_id"])
     await hass.async_block_till_done()
-    assert calls == [HOST, HOST]
+    assert calls == [(HOST, SERIAL), (HOST, SERIAL)]
     assert result["reason"] == "reauth_successful"
     assert entry.data["pairing_token"] == "new"
 

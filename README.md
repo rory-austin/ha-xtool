@@ -1,6 +1,6 @@
 # xTool
 
-Home Assistant integration for xTool laser cutters, engravers, fiber-laser welders and inkjet / UV printers (S1, D1 family, F1 family, F2 family, M1 family, M2, P family, MetalFab, Apparel Printer (Plus), O1 Omni, Retail Marker, X1, …). It talks to the device on your local network; no cloud and no xTool account are needed.
+Home Assistant integration for xTool laser cutters, engravers, fiber-laser welders, inkjet / UV printers and the C1 Color Cutter (S1, D1 family, F1 family, F2 family, M1 family, M2, P family, MetalFab, Apparel Printer (Plus), O1 Omni, Retail Marker, X1, C1, …). It talks to the device on your local network; no cloud and no xTool account are needed.
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
 [![GitHub Release](https://img.shields.io/github/v/release/thecodingdad/ha-xtool)](https://github.com/thecodingdad/ha-xtool/releases)
@@ -33,8 +33,11 @@ Home Assistant integration for xTool laser cutters, engravers, fiber-laser welde
 | D series | D1, D1 Pro, D1 Pro 2.0 |
 | V1 firmware | F1, F1 Ultra, F1 Ultra V2 (GS003), F1 Lite (GS005), F2, F2 Ultra, F2 Ultra Single, F2 Ultra UV, M1, M1 Ultra, MetalFab (HJ003), P1, P2, P2S, P3, Apparel Printer (DT001), Apparel Printer Plus (DT003) |
 | V2 firmware | F1, F1 Ultra, F1 Ultra V2 (GS003), F1 Lite (GS005), F2 family, F2 Ultra UV Class 1 (GS009-CLASS-1), Retail Marker (GS008), M1 Ultra, M2 (JS002), P2S, P3, MetalFab, Apparel Printer, Apparel Printer Plus (DT003), O1 Omni (DT002), X1 (JS001) |
+| UCP | C1 Color Cutter (DQ003), read-only |
 
 Whether a laser runs V1 or V2 firmware is detected automatically. O1 Omni (DT002) support is read-only for now: status, consumables, doors, environment, print queue, alarms, job events and the firmware-update check.
+
+**C1 Color Cutter (DQ003).** Uses its own local UCP connection, not the laser protocols. Discovery uses mDNS; entering its IP address manually also works. Setup requires approval with the button on the C1. Initial support is read-only: device identity, status and an IP-address diagnostic. Cutting, feeding, calibration, ink maintenance, firmware installation and other machine controls are not exposed. Checked on a real C1: discovery, physical-button pairing, authenticated identity and repeated idle-status reads, and reconnecting with the permanent pairing token without another button press. The device reported firmware version `1.0.0`. Status during an active job, after a power cycle, and after credential revocation has not been hardware-tested. No ink, tool or job readings are inferred from the laser models.
 
 **X1 (JS001).** Pairs with a button press (see [Pairing](#pairing-newer-v2-firmware)): the X1 waits only about 15 seconds for it, so start the setup standing at the laser. Checked on an X1 with firmware 40.140.003.01.ht18; job events and the job buttons follow Studio but have not run during a job yet. The X1 shows a connected SafetyPro AP2 and Fire Safety Set 2 as their own devices: the AP2 with its filters, Air cleaner running and a Purifier level select (Off, 1-4 or Auto, as Studio sets it; Auto lets it follow the laser), the Fire Safety Set 2 read only. A fire alarm of the X1 fires the Fire warning event. With **Enable firmware updates** on, new firmware for the X1 and for its AP2 and Fire Safety Set 2 is installed as Studio installs it (the X1 restarts to install its own; the update finishes once it is back and idle). Checked on an X1: 40.140.003.01.ht18 to 40.140.003.21 (a 350 MB package) took about 6 minutes from Home Assistant. Accessory firmware has not been installed yet: none newer has been released for the AP2 or the Fire Safety Set 2.
 

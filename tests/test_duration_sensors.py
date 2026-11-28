@@ -17,6 +17,7 @@ TIMES = {"task_time", "last_job_time", "working_time", "standby_time", "tool_run
 def test_every_time_is_a_duration(hass: HomeAssistant, config_entry, model_key: str) -> None:
     sensors = build_coordinator(hass, DEVICE_MODELS[model_key]).build_sensors()
     times = [s for s in sensors if s.translation_key in TIMES]
-    assert times, model_key
+    model = DEVICE_MODELS[model_key]
+    assert times or not (model.has_runtime_stats or model.has_lifetime_counters), model_key
     wrong = [s.translation_key for s in times if s.device_class != SensorDeviceClass.DURATION]
     assert not wrong, f"{model_key}: {wrong}"

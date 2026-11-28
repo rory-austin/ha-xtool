@@ -40,6 +40,7 @@ from .rest import (
     XTOOL_P3,
 )
 from .s1 import S1Protocol, XTOOL_S1
+from .ucp import UCPPairingFailed, UCPPairingRequired, UCPProtocol, XTOOL_C1_UCP
 from .ws_v2 import (
     WSV2_MODELS,
     WSV2PairingFailed,
@@ -68,6 +69,7 @@ _ALL_MODELS: tuple[XtoolDeviceModel, ...] = (
     XTOOL_M1, XTOOL_M1_ULTRA, XTOOL_METALFAB,
     XTOOL_P1, XTOOL_P2, XTOOL_P2S, XTOOL_P3,
     XTOOL_APPAREL_PRINTER, XTOOL_APPAREL_PRINTER_PLUS,
+    XTOOL_C1_UCP,
     *WSV2_MODELS,
 )
 
@@ -124,10 +126,13 @@ VALIDATION_ERROR_PAIRING_BLOCKED = "pairing_blocked"
 
 async def _connect_for_validation(
     protocol: XtoolProtocol, pairing_token: str, pairing_timeout: float | None,
+    expected_serial_number: str | None = None,
 ) -> None:
-    """Connect; WS-V2 presents the stored token and, when ``pairing_timeout``
+    """Connect; paired protocols present the stored token and, when ``pairing_timeout``
     is set, waits that long for a button press if the device asks for one."""
-    if isinstance(protocol, WSV2Protocol):
+    if isinstance(protocol, (WSV2Protocol, UCPProtocol)):
+        if isinstance(protocol, UCPProtocol):
+            protocol.expected_serial_number = expected_serial_number
         protocol.pairing_token = pairing_token
         if pairing_timeout is not None:
             await protocol.pair(pairing_timeout)
@@ -136,9 +141,9 @@ async def _connect_for_validation(
 
 
 def _pairing_error(err: Exception) -> str | None:
-    if isinstance(err, WSV2PairingRequired):
+    if isinstance(err, (WSV2PairingRequired, UCPPairingRequired)):
         return VALIDATION_ERROR_PAIRING_REQUIRED
-    if isinstance(err, WSV2PairingFailed):
+    if isinstance(err, (WSV2PairingFailed, UCPPairingFailed)):
         if err.reason == "blocked":
             return VALIDATION_ERROR_PAIRING_BLOCKED
         return VALIDATION_ERROR_PAIRING_TIMEOUT
@@ -147,6 +152,7 @@ def _pairing_error(err: Exception) -> str | None:
 
 async def validate_connection(
     host: str, pairing_token: str = "", pairing_timeout: float | None = None,
+    expected_serial_number: str | None = None,
 ) -> ConnectionInfo | str:
     """Identify a device by UDP probe, then validate via its protocol.
 
@@ -168,7 +174,7 @@ async def validate_connection(
         _LOGGER.debug("No UDP reply from %s — cannot identify device", host)
         return VALIDATION_ERROR_UDP_NO_REPLY
 
-    candidates = detect_models(discovered.name)
+    candidates = detect_models(discovered.device_code or discovered.name)
     if not candidates:
         _LOGGER.warning(
             "Unrecognised xTool device %r at %s — no matching model",
@@ -185,7 +191,9 @@ async def validate_connection(
 
     # When a laser answers both, discovery keeps the V2 reply. No probe
     # of port 28900: a V1 firmware can answer it too (F1 40.51.013, #91).
-    if discovered.protocol_version == "V2":
+    if discovered.protocol_version == "UCP":
+        chosen = next((m for m in candidates if m.protocol_version == "UCP"), None)
+    elif discovered.protocol_version == "V2":
         chosen = v2_candidate or v1_candidate
     else:
         chosen = v1_candidate or v2_candidate
@@ -202,9 +210,13 @@ async def validate_connection(
         )
         return VALIDATION_ERROR_UNKNOWN_MODEL
 
+    expected_serial_number = expected_serial_number or (
+        discovered.serial_number
+        if chosen.protocol_version == "UCP" and not pairing_token else None
+    )
     protocol = chosen.protocol_class(host)
     try:
-        await _connect_for_validation(protocol, pairing_token, pairing_timeout)
+        await _connect_for_validation(protocol, pairing_token, pairing_timeout, expected_serial_number)
         info = await protocol.get_device_info()
         version = await protocol.get_version()
         firmware = info.main_firmware or version or ""
@@ -252,6 +264,7 @@ async def validate_connection(
 async def validate_with_model(
     host: str, model_id: str, protocol_version: str,
     pairing_token: str = "", pairing_timeout: float | None = None,
+    expected_serial_number: str | None = None,
 ) -> ConnectionInfo | str:
     """Validate against an explicit model — bypasses UDP discovery.
 
@@ -270,7 +283,7 @@ async def validate_with_model(
 
     protocol = chosen.protocol_class(host)
     try:
-        await _connect_for_validation(protocol, pairing_token, pairing_timeout)
+        await _connect_for_validation(protocol, pairing_token, pairing_timeout, expected_serial_number)
         info = await protocol.get_device_info()
         version = await protocol.get_version()
         firmware = info.main_firmware or version or ""

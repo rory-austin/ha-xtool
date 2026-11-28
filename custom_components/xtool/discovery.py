@@ -93,6 +93,8 @@ class DiscoveredDevice:
     # Populated by V2 (`deviceSn`); empty for V1 since the legacy reply
     # carries no serial.
     serial_number: str = ""
+    # UCP identity carries the model independently of its user-editable name.
+    device_code: str = ""
 
 
 # --- V2 crypto helpers --------------------------------------------------
@@ -469,13 +471,16 @@ def _dedupe(devices: list[DiscoveredDevice]) -> list[DiscoveredDevice]:
 async def discover_devices(
     timeout: float = DISCOVERY_TIMEOUT,
 ) -> list[DiscoveredDevice]:
-    """Broadcast V1 + V2 discovery in parallel; collect every responder."""
-    v1_bcast, v1_mcast, v2 = await asyncio.gather(
+    """Collect legacy UDP, encrypted UDP and UCP mDNS responders in parallel."""
+    from .ucp_discovery import discover_ucp_devices
+
+    v1_bcast, v1_mcast, v2, ucp = await asyncio.gather(
         _probe_v1("255.255.255.255", timeout, broadcast=True),
         _probe_v1(V1_MULTICAST_GROUP, timeout, broadcast=False, multicast=True),
         _probe_v2("255.255.255.255", timeout, broadcast=True),
+        discover_ucp_devices(timeout),
     )
-    return _dedupe(v1_bcast + v1_mcast + v2)
+    return _dedupe(v1_bcast + v1_mcast + v2 + ucp)
 
 
 async def discover_v1(
@@ -501,10 +506,15 @@ async def identify_host(
     Returns the first valid reply; V2 wins on tie because the richer
     fields populate the config entry directly.
     """
-    v1, v2 = await asyncio.gather(
+    from .ucp_discovery import identify_ucp_host
+
+    v1, v2, ucp = await asyncio.gather(
         _probe_v1(host, timeout, broadcast=False),
         _probe_v2(host, timeout, broadcast=False),
+        identify_ucp_host(host, timeout),
     )
+    if ucp is not None:
+        return ucp
     for dev in v2:
         if dev.ip == host:
             return dev

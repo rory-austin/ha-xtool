@@ -109,6 +109,7 @@ class XtoolConfigFlow(ConfigFlow, domain=DOMAIN):
         self._pair_host: str | None = None
         self._pair_model_key: str | None = None
         self._pair_token = ""
+        self._pair_expected_serial: str | None = None
         self._pair_task: asyncio.Task[ConnectionInfo | str] | None = None
         self._pair_result: ConnectionInfo | None = None
         self._pair_error: str | None = None
@@ -267,7 +268,7 @@ class XtoolConfigFlow(ConfigFlow, domain=DOMAIN):
         options = {}
         for device in self._discovered_devices:
             base = f"{device.name} ({device.ip})"
-            if detect_models(device.name):
+            if detect_models(device.device_code or device.name):
                 options[device.ip] = base
             else:
                 options[device.ip] = f"{base} — unsupported, please open an issue"
@@ -411,6 +412,7 @@ class XtoolConfigFlow(ConfigFlow, domain=DOMAIN):
         self._pair_host = entry_data[CONF_HOST]
         self._pair_model_key = entry_data.get("model_key")
         self._pair_token = ""
+        self._pair_expected_serial = entry_data.get("serial_number")
         return await self.async_step_pair_confirm()
 
     async def async_step_reconfigure(
@@ -421,6 +423,7 @@ class XtoolConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             self._pair_host = user_input[CONF_HOST].strip()
             self._pair_model_key = entry.data.get("model_key")
+            self._pair_expected_serial = entry.data.get("serial_number")
             self._pair_token = (
                 "" if user_input.get("pair_again")
                 else entry.data.get(CONF_PAIRING_TOKEN, "")
@@ -492,9 +495,11 @@ class XtoolConfigFlow(ConfigFlow, domain=DOMAIN):
             return await validate_with_model(
                 host, model_id, proto_ver,
                 pairing_token=self._pair_token, pairing_timeout=PAIRING_TIMEOUT,
+                expected_serial_number=self._pair_expected_serial,
             )
         return await validate_connection(
             host, pairing_token=self._pair_token, pairing_timeout=PAIRING_TIMEOUT,
+            expected_serial_number=self._pair_expected_serial,
         )
 
     async def _async_unload_entry_to_pair(self) -> None:

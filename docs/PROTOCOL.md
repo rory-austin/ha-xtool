@@ -1,7 +1,7 @@
 # xTool Device Protocols
 
 Network protocol reference for every xTool laser, engraver, fiber-laser
-welder and inkjet printer covered here. Two primary sources:
+welder, inkjet printer and color cutter covered here. Primary sources:
 
 - **xTool Studio** Windows app (`resources/exts.zip/<model>/index.js`,
   v3.70.90 at the time of writing) — current, ships per-model JS bundles
@@ -13,6 +13,10 @@ welder and inkjet printer covered here. Two primary sources:
 - **Live probes against an xTool S1** — the only hardware on hand. Used
   to confirm command/response shapes (e.g. M1109/M1113/M2240 replies)
   and to validate flash flows.
+- **xTool Studio for macOS 1.10.15 and 1.11.3**, `ext.json` and the
+  shared-worker UCP schemas, plus anonymous discovery/identity replies
+  from a real C1 (DQ003). See [C1 UCP protocol](C1-UCP.md) for the
+  separate Connect-RPC transport and the limits of hardware verification.
 
 Older xTool **XCS Android** APK bundles (`assets/exts/<model>/index.js`)
 were the earliest source and remain useful for cross-checking the
@@ -25,7 +29,7 @@ filled in the few bits encrypted in the XCS APK by Pairip.
 
 ## Protocol families
 
-Four transport flavours. Studio's own naming uses `S1` / `V1` / `V2`
+Five transport flavours. Studio's own naming uses `S1` / `V1` / `V2` / `UCP`
 (per `protocolName` field in the `connectWithRetry` factory) plus the
 D-series HTTP-write + WS-status-push hybrid that Studio bundles with
 V1 via different `connectConfigs` flags (`channelType: "serial"` on
@@ -34,6 +38,7 @@ USB, `needConnectAlive: false`, no heartbeat).
 | Family | Studio name | Models | Transport | Port(s) |
 |---|---|---|---|---|
 | `s1` | `S1` | S1 | bidirectional WebSocket G-code RPC + HTTP fallback | 8081 (WS), 8080 (HTTP) |
+| `ucp` | `UCP` | C1 Color Cutter (DQ003); [wire reference](C1-UCP.md) | HTTPS Connect-RPC JSON, button-authorized token exchange | 23333 |
 | `d_series` | `V1` (variant) | D1, D1 Pro, D1 Pro 2.0 | HTTP write + read-only status-push WebSocket | 8080 (HTTP), 8081 (WS) |
 | `rest` | `V1` | F1, F1 Ultra, F1 Ultra V2 (GS003), F1 Lite (GS005), F2 (GS006), F2 Ultra (GS004-CLASS-4), F2 Ultra Single (GS007-CLASS-4), F2 Ultra UV (GS009-CLASS-4), M1, M1 Ultra, MetalFab (HJ003), P1, P2, P2S, P3, Apparel Printer (DT001), Apparel Printer Plus (DT003) — V1-firmware path | HTTP REST (JSON) | 8080 (main), 8087 (firmware), 8329 (camera) |
 | `ws_v2` | `V2` | V2-firmware line — see [WS-V2 firmware activation thresholds](#ws-v2-firmware-activation-thresholds) below; includes Retail Marker (GS008), F2 Ultra UV Class 1 (GS009-CLASS-1), and M2 (JS002, multi-tool laser + inkjet — see [M2 protocol](#m2-protocol)) all added in Studio v1.7.23; O1 Omni (DT002, UV / DTG printer — see [O1 Omni protocol](#o1-omni-protocol-dt002)); X1 (JS001, see [X1 protocol](#x1-protocol-js001)) | TLS WebSocket request/response API + push events; three concurrent channels (`function=instruction` / `file_stream` / `media_stream`) | 28900 (wss); M2 additionally serves a live camera stream on 8089 |
@@ -45,7 +50,7 @@ probes port 28900, which a V1 firmware can open too (F1 40.51.013). See
 [WS-V2 protocol](#ws-v2-protocol-tls-websocket-rpc--push) below for the
 full V2 wire contract.
 
-All four are **local-only**. The cloud is only contacted for firmware
+All five are **local-only**. The cloud is only contacted for firmware
 update checks and firmware-image downloads.
 
 ### WS-V2 firmware activation thresholds
