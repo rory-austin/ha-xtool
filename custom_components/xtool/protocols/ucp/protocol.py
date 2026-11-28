@@ -182,10 +182,56 @@ class UCPProtocol(XtoolProtocol):
     async def poll_state(self, state: XtoolDeviceState) -> None:
         info = await self.get_device_info()
         state.available = True
-        state.status = self._status
+        state.status = await self._job_status(self._status)
         state.device_name = info.device_name
         state.serial_number = info.serial_number
         state.firmware_version = info.main_firmware
+
+    async def _job_status(self, device_status: XtoolStatus | None) -> XtoolStatus | None:
+        """Prefer a current JobService state; terminal history is not device state."""
+        base = "/ucp.v1.JobServiceV2/ListJobs"
+        job: dict[str, Any] | None = None
+        for status in ("JOB_RUNNING", "JOB_PAUSED", None):
+            payload: dict[str, Any] = {"limit": 1, "offset": 0}
+            if status is not None:
+                payload["status"] = status
+            response = await self._post_json(base, payload)
+            # Protobuf JSON treats omitted or null repeated fields as empty.
+            jobs = response.get("jobs")
+            if jobs is None:
+                jobs = []
+            if not isinstance(jobs, list):
+                raise ValueError("UCP ListJobs jobs must be a list")
+            if jobs:
+                job = jobs[0]
+                break
+        if job is None:
+            return device_status
+        if not isinstance(job, dict) or not isinstance(job.get("jobId"), str) or not job["jobId"]:
+            raise ValueError("UCP ListJobs returned a malformed job")
+        detail = await self._post_json(
+            "/ucp.v1.JobServiceV2/GetJob", {"jobId": job["jobId"]},
+        )
+        if detail.get("jobId") != job["jobId"]:
+            raise ValueError("UCP GetJob identity does not match listed job")
+        status = detail.get("status")
+        if isinstance(status, bool):
+            return XtoolStatus.UNKNOWN
+        if isinstance(status, int):
+            # Studio's JobStatusV2 leaves numeric value 4 unassigned.
+            status = {
+                1: "JOB_QUEUED", 2: "JOB_RUNNING", 3: "JOB_PAUSED",
+                5: "JOB_SUCCEEDED", 6: "JOB_FAILED", 7: "JOB_CANCELED",
+            }.get(status)
+        if not isinstance(status, str):
+            return XtoolStatus.UNKNOWN
+        if status == "JOB_RUNNING":
+            return XtoolStatus.PROCESSING
+        if status == "JOB_PAUSED":
+            return XtoolStatus.PAUSED
+        if status in {"JOB_QUEUED", "JOB_SUCCEEDED", "JOB_FAILED", "JOB_CANCELED"}:
+            return device_status
+        return XtoolStatus.UNKNOWN
 
 
     async def pair(self, timeout: float = 60.0) -> str:

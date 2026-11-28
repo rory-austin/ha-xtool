@@ -1,0 +1,34 @@
+{
+  "capture_note": "Real completed-job reply subsets; job IDs replaced and private plan/metadata omitted. No active-state reply was captured.",
+  "list_jobs": {
+    "total": 60,
+    "jobs": [
+      {
+        "status": "JOB_SUCCEEDED",
+        "progress": 1,
+        "createdAt": "2026-11-28T05:42:40.013764805Z",
+        "startedAt": "2026-11-28T05:43:11.809556901Z",
+        "finishedAt": "2026-11-28T05:43:58.430757241Z",
+        "jobId": "JOB_TEST_1"
+      },
+      {
+        "status": "JOB_SUCCEEDED",
+        "progress": 1,
+        "createdAt": "2026-11-28T05:34:50.972942995Z",
+        "startedAt": "2026-11-28T05:35:24.968617878Z",
+        "finishedAt": "2026-11-28T05:35:57.228440876Z",
+        "jobId": "JOB_TEST_2"
+      }
+    ]
+  },
+  "get_job": {
+    "status": "JOB_SUCCEEDED",
+    "progress": 1,
+    "createdAt": "2026-11-28T05:42:40.013764805Z",
+    "startedAt": "2026-11-28T05:43:11.809556901Z",
+    "finishedAt": "2026-11-28T05:43:58.430757241Z",
+    "jobId": "JOB_TEST_1"
+  },
+  "list_running": {},
+  "list_paused": {}
+}

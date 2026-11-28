@@ -231,6 +231,7 @@ async def test_poll_reads_device_status_and_firmware() -> None:
              "device": {"sn": "SERIAL-1", "deviceCode": "DQ003",
                          "deviceName": "xTool_C1", "firmware": {"version": "1.2.3"}}
          }},
+        {}, {}, {"jobs": [], "total": 0},
     ])
     state = XtoolDeviceState()
     await protocol.poll_state(state)
@@ -247,13 +248,155 @@ async def test_unknown_device_status_is_not_guessed_as_idle() -> None:
     protocol = UCPProtocol("192.0.2.10")
     protocol._device_id = "device-1"
     protocol._serial_number = "SERIAL-1"
-    protocol._post_json = AsyncMock(return_value={
+    protocol._post_json = AsyncMock(side_effect=[{
         "id": "device-1", "status": "MAINTENANCE",
         "capability": {"device": {"sn": "SERIAL-1", "deviceCode": "DQ003"}},
-    })
+    }, {}, {}, {"jobs": [], "total": 0}])
     state = XtoolDeviceState()
     await protocol.poll_state(state)
     assert state.status == XtoolStatus.UNKNOWN
+
+
+async def test_running_job_overrides_idle_device_status():
+    protocol = UCPProtocol("192.0.2.10", expected_serial_number="SERIAL-1")
+    protocol._device_id = "device-1"
+    protocol._serial_number = "SERIAL-1"
+    protocol.session_token = "session"
+    protocol._post_json = AsyncMock(side_effect=[
+        {"id": "device-1", "status": "DEVICE_STATUS_IDLE", "capability": {
+            "device": {"sn": "SERIAL-1", "deviceCode": "DQ003"},
+        }},
+        {"jobs": [{"jobId": "job-1"}], "total": 1},
+        {"jobId": "job-1", "status": "JOB_RUNNING", "progress": 0.5},
+    ])
+
+    state = XtoolDeviceState()
+    await protocol.poll_state(state)
+
+    assert state.status == XtoolStatus.PROCESSING
+    assert [call.args[0] for call in protocol._post_json.await_args_list] == [
+        "/ucp.v1.DeviceService/GetDevice",
+        "/ucp.v1.JobServiceV2/ListJobs",
+        "/ucp.v1.JobServiceV2/GetJob",
+    ]
+    assert protocol._post_json.await_args_list[-1].args[1] == {"jobId": "job-1"}
+
+
+@pytest.mark.parametrize(("detail_status", "expected"), [
+    ("JOB_PAUSED", XtoolStatus.PAUSED),
+    ("JOB_QUEUED", XtoolStatus.IDLE),
+    ("JOB_SUCCEEDED", XtoolStatus.IDLE),
+    ("JOB_CANCELED", XtoolStatus.IDLE),
+    ("JOB_FAILED", XtoolStatus.IDLE),
+    (1, XtoolStatus.IDLE),
+    (2, XtoolStatus.PROCESSING),
+    (3, XtoolStatus.PAUSED),
+    (5, XtoolStatus.IDLE),
+    (6, XtoolStatus.IDLE),
+    (7, XtoolStatus.IDLE),
+    (0, XtoolStatus.UNKNOWN),
+    (4, XtoolStatus.UNKNOWN),
+    (True, XtoolStatus.UNKNOWN),
+    (None, XtoolStatus.UNKNOWN),
+])
+async def test_job_state_maps_without_leaving_terminal_history_active(detail_status, expected):
+    protocol = UCPProtocol("192.0.2.10", expected_serial_number="SERIAL-1")
+    protocol._post_json = AsyncMock(side_effect=[
+        {"jobs": [], "total": 0},
+        {"jobs": [{"jobId": "job-1"}], "total": 1},
+        {"jobId": "job-1", "status": detail_status},
+    ])
+
+    assert await protocol._job_status(XtoolStatus.IDLE) == expected
+    calls = protocol._post_json.await_args_list
+    assert calls[0].args == ("/ucp.v1.JobServiceV2/ListJobs", {
+        "status": "JOB_RUNNING", "limit": 1, "offset": 0,
+    })
+    assert calls[1].args == ("/ucp.v1.JobServiceV2/ListJobs", {
+        "status": "JOB_PAUSED", "limit": 1, "offset": 0,
+    })
+
+
+@pytest.mark.parametrize("queued_status", ["JOB_QUEUED", 1])
+async def test_queued_history_preserves_device_status_without_active_job(queued_status):
+    protocol = UCPProtocol("192.0.2.10", expected_serial_number="SERIAL-1")
+    protocol._post_json = AsyncMock(side_effect=[
+        {"jobs": [], "total": 0},
+        {"jobs": [], "total": 0},
+        {"jobs": [{"jobId": "queued-history"}], "total": 1},
+        {"jobId": "queued-history", "status": queued_status},
+    ])
+
+    assert await protocol._job_status(XtoolStatus.BUSY) == XtoolStatus.BUSY
+    assert [call.args[1].get("status") for call in protocol._post_json.await_args_list[:3]] == [
+        "JOB_RUNNING", "JOB_PAUSED", None,
+    ]
+
+
+async def test_newest_completed_job_wins_over_older_queued_history():
+    protocol = UCPProtocol("192.0.2.10", expected_serial_number="SERIAL-1")
+    protocol._post_json = AsyncMock(side_effect=[
+        {"jobs": [], "total": 0},
+        {"jobs": [], "total": 0},
+        {"jobs": [{"jobId": "newest"}], "total": 60},
+        {"jobId": "newest", "status": "JOB_SUCCEEDED"},
+    ])
+
+    assert await protocol._job_status(XtoolStatus.IDLE) == XtoolStatus.IDLE
+    assert protocol._post_json.await_args_list[2].args[1] == {"limit": 1, "offset": 0}
+
+
+async def test_status_returns_to_device_idle_after_job_completes():
+    protocol = UCPProtocol("192.0.2.10", expected_serial_number="SERIAL-1")
+    protocol._post_json = AsyncMock(side_effect=[
+        {"jobs": [{"jobId": "job-1"}], "total": 1},
+        {"jobId": "job-1", "status": "JOB_RUNNING"},
+        {}, {},
+        {"jobs": [{"jobId": "job-1"}], "total": 1},
+        {"jobId": "job-1", "status": "JOB_SUCCEEDED"},
+    ])
+
+    assert await protocol._job_status(XtoolStatus.IDLE) == XtoolStatus.PROCESSING
+    assert await protocol._job_status(XtoolStatus.IDLE) == XtoolStatus.IDLE
+
+
+async def test_no_jobs_preserves_device_status_and_unknown_job_status_is_unknown():
+    protocol = UCPProtocol("192.0.2.10", expected_serial_number="SERIAL-1")
+    protocol._post_json = AsyncMock(side_effect=[
+        {"jobs": [], "total": 0}, {"jobs": [], "total": 0}, {"jobs": [], "total": 0},
+        {"jobs": [], "total": 0}, {"jobs": [], "total": 0},
+        {"jobs": [{"jobId": "job-1"}], "total": 1},
+        {"jobId": "job-1", "status": "JOB_NEW_FUTURE_VALUE"},
+    ])
+
+    assert await protocol._job_status(XtoolStatus.IDLE) == XtoolStatus.IDLE
+    assert await protocol._job_status(XtoolStatus.IDLE) == XtoolStatus.UNKNOWN
+
+
+async def test_job_service_auth_error_propagates_without_idle_fallback():
+    protocol = UCPProtocol("192.0.2.10", expected_serial_number="SERIAL-1")
+    protocol._post_json = AsyncMock(side_effect=[UCPPairingRequired])
+
+    with pytest.raises(UCPPairingRequired):
+        await protocol._job_status(XtoolStatus.IDLE)
+
+
+async def test_malformed_job_list_is_not_treated_as_idle():
+    protocol = UCPProtocol("192.0.2.10", expected_serial_number="SERIAL-1")
+    protocol._post_json = AsyncMock(return_value={"jobs": {"jobId": "job-1"}})
+
+    with pytest.raises(ValueError, match="ListJobs"):
+        await protocol._job_status(XtoolStatus.IDLE)
+
+
+@pytest.mark.parametrize("empty_response", [{}, {"total": 0}, {"jobs": None}])
+async def test_empty_protobuf_job_history_preserves_device_status(empty_response):
+    protocol = UCPProtocol("192.0.2.10", expected_serial_number="SERIAL-1")
+    protocol._post_json = AsyncMock(return_value=empty_response)
+
+    assert await protocol._job_status(XtoolStatus.IDLE) == XtoolStatus.IDLE
+    assert protocol._post_json.await_count == 3
+    assert protocol._post_json.await_args_list[-1].args[1] == {"limit": 1, "offset": 0}
 
 
 @pytest.mark.parametrize(("reported", "expected"), [

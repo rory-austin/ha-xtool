@@ -25,10 +25,17 @@ Authenticated `GetDevice` reported `DEVICE_STATUS_IDLE` and firmware version
 `1.0.0` (both its top-level `firmwareVersion` and
 `capability.device.firmware.version`). This is the device's reported version,
 not a claim about current firmware releases or individual controller versions.
-Active-job status, power-cycle recovery and revoked authorization have not
-been verified on hardware. No cutting, feeding, cleaning, calibration or
-firmware-update requests were sent. Pairing credentials stayed in process
-memory and are not part of the retained capture.
+An operator subsequently ran a cut and a print while read-only observers
+recorded the device. The corresponding job-history records both reported
+`JOB_SUCCEEDED`. During the print's recorded start-to-finish interval,
+21 authenticated `GetDevice` responses still reported `DEVICE_STATUS_IDLE`.
+The device-level status therefore does not establish whether a job is active
+on this firmware. Authenticated job listing, pagination, status filtering
+and completed-job lookup were checked against `JobServiceV2` below.
+Live `JOB_RUNNING`/`JOB_PAUSED` responses and their displayed transitions,
+power-cycle recovery and revoked authorization remain unverified on hardware.
+The observers sent no cutting, printing, feeding, cleaning, calibration or
+firmware-update commands. Credentials are omitted from retained captures.
 
 ## Discovery and identity
 
@@ -154,11 +161,78 @@ The generated `Device` schema includes `id`, `name`, `type`, `status`,
 | 4 | `DEVICE_STATUS_MAINTENANCE` | Maintenance; not necessarily a cleaning cycle |
 
 Unknown enum values must remain unknown. Missing status is not idle.
-Do not substitute Studio's connection-lifecycle state or its generic job
-state for the C1's actual device status.
+Device status and job status are separate fields. An idle device-level
+response alone cannot rule out an active job on the observed firmware;
+read the job service rather than inferring activity from connection state.
 
 `POST /ucp.v1.DeviceService/GetDeviceCapability` accepts `deviceId` and an
 optional FieldMask. It is authenticated on the observed C1. Generic UCP
 schemas contain toolhead, inkjet, scanner, networking and job operations,
 but their presence in Studio alone does not verify any C1 reading or its
 units. Those require a populated capability response and hardware tests.
+
+## Job reads
+
+Studio 1.11.3 defines `ucp.v1.JobServiceV2` separately from `DeviceService`.
+Its facade exposes `listJobs({})` and `getJob({jobId: ...})`; the broker
+also explicitly recommends polling the unary job read when a streaming
+call cannot cross its Comlink boundary. These are job records, not a
+reinterpretation of `Device.status`.
+
+`POST /ucp.v1.JobServiceV2/ListJobs` uses authenticated Connect JSON:
+
+```json
+{"limit": 1, "offset": 0}
+```
+
+The observed C1 returned newest-created records first. Pagination and the
+enum-valued `status` filter were checked with real history. For example,
+this request returned a canceled record, not the latest succeeded job:
+
+```json
+{"status": "JOB_CANCELED", "limit": 1, "offset": 0}
+```
+
+The same request shape accepts the declared `JOB_RUNNING` and `JOB_PAUSED`
+filters; both returned no records after the operator's jobs finished.
+An empty result can be `{}`: protobuf JSON omits default-valued empty
+`jobs` and zero `total`. The `deviceId` filter using the `ListDevices` routing
+ID returned no matches even though the unfiltered read returned the jobs;
+do not assume those identifiers are interchangeable.
+
+`POST /ucp.v1.JobServiceV2/GetJob` takes a job's own identifier:
+
+```json
+{"jobId": "JOB_TEST_1"}
+```
+
+Observed completed-job subset, with the identifier replaced and private
+plan/metadata omitted:
+
+```json
+{
+  "jobId": "JOB_TEST_1",
+  "status": "JOB_SUCCEEDED",
+  "progress": 1
+}
+```
+
+The real replies also included `createdAt`, `startedAt` and `finishedAt`.
+Their timestamps allowed the print's job interval to be compared with the
+device-level idle responses recorded during that same interval.
+
+`JobStatusV2` declares `JOB_QUEUED`, `JOB_RUNNING`, `JOB_PAUSED`,
+`JOB_SUCCEEDED`, `JOB_FAILED` and `JOB_CANCELED`, plus an unspecified value.
+Their numeric values are respectively 1, 2, 3, 5, 6 and 7; 0 is unspecified
+and 4 is unassigned in the inspected schema. They are not consecutive ordinals.
+Old queued records can remain in history after newer jobs finish: one
+such record was present on the tested C1. Do not treat any historical
+queued record as proof of current activity. Unknown job status is not idle.
+Queued history alone also does not prove that the controller is currently
+armed and waiting for its start button; that needs a current-job binding.
+Live running/paused transitions are schema-backed but were not retained
+in the hardware capture; the retained jobs are completed records.
+
+The service also declares mutating methods, but none were exercised by
+these observations. Reading job state does not require submitting,
+starting, pausing, resuming or canceling a job.

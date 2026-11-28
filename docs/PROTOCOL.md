@@ -10,12 +10,13 @@ welder, inkjet printer and color cutter covered here. Primary sources:
   api tables in each family section come straight from these bundles.
   Cloud firmware IDs use the `atomm` domain with `xTool-*` prefixes (see
   [Cloud content IDs](#cloud-content-ids-and-machine_type-per-model)).
-- **Live probes against an xTool S1** — the only hardware on hand. Used
+- **Live probes against an xTool S1** — used
   to confirm command/response shapes (e.g. M1109/M1113/M2240 replies)
   and to validate flash flows.
 - **xTool Studio for macOS 1.10.15 and 1.11.3**, `ext.json` and the
-  shared-worker UCP schemas, plus anonymous discovery/identity replies
-  from a real C1 (DQ003). See [C1 UCP protocol](C1-UCP.md) for the
+  shared-worker UCP schemas, plus anonymous discovery, authenticated
+  identity/status captures and completed-job reads from a real C1
+  (DQ003). See [C1 UCP protocol](C1-UCP.md) for the
   separate Connect-RPC transport and the limits of hardware verification.
 
 Older xTool **XCS Android** APK bundles (`assets/exts/<model>/index.js`)
